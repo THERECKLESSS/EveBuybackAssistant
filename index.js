@@ -54,18 +54,65 @@ client.once(Events.ClientReady, async () => {
   console.log('Slash commands registered!');
 });
 
+// NEW MEMBER: AUTOMATIC ROLE + WELCOME MESSAGE
 client.on(Events.GuildMemberAdd, async member => {
+  // Assign Member role
+  const memberRole = member.guild.roles.cache.find(
+    role => role.name === 'Member'
+  );
+
+  if (memberRole) {
+    try {
+      await member.roles.add(memberRole);
+      console.log(`Member role assigned: ${member.user.tag}`);
+    } catch (error) {
+      console.error('Member role assignment failed:', error);
+    }
+  } else {
+    console.log('Member role not found!');
+  }
+
+  // Find general channel
   const channel = member.guild.channels.cache.find(
     ch => ch.name === 'general' && ch.isTextBased()
   );
 
-  if (!channel) return;
+  if (!channel) {
+    console.log('General channel not found!');
+    return;
+  }
 
-  channel.send(
-    `Welcome to EveBuyback, ${member}! 🚀\nSell Smart. Fly Rich.`
-  );
+  // Welcome embed
+  const welcomeEmbed = new EmbedBuilder()
+    .setColor(0x3498DB)
+    .setTitle('🚀 WELCOME TO EVEBUYBACK')
+    .setDescription(
+      `Welcome aboard, ${member}!\n\n` +
+      `Welcome to the EveBuyback community!\n\n` +
+      `Whether you're trading, hauling, producing or looking for better deals, we're here to help you make the most of New Eden.\n\n` +
+      `**GET STARTED**\n\n` +
+      `📜 Read our #rules.\n` +
+      `ℹ️ Check #information for buyback details.\n` +
+      `🛟 Visit #support if you need assistance.\n` +
+      `📊 Use /rates to view current buyback rates.\n\n` +
+      `Your journey starts here!\n\n` +
+      `**Sell Smart. Fly Rich.**`
+    )
+    .setThumbnail(member.user.displayAvatarURL())
+    .setFooter({
+      text: 'EveBuyback • New Eden Trading Community'
+    })
+    .setTimestamp();
+
+  try {
+    await channel.send({ embeds: [welcomeEmbed] });
+    console.log(`Welcome message sent: ${member.user.tag}`);
+  } catch (error) {
+    console.error('Welcome message failed:', error);
+  }
 });
 
+// SLASH COMMANDS
 client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
