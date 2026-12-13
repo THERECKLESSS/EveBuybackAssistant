@@ -33,22 +33,12 @@ const POLL_INTERVAL = 5 * 60 * 1000;
 const STATE_FILE = path.join(__dirname, 'rss-state.json');
 const LINKS_STATE_FILE = path.join(__dirname, 'links-posted.json');
 
-// OFFICIAL EVE ONLINE RSS FEEDS
+// OFFICIAL EVE ONLINE NEWS FEED
 const feeds = [
   {
     name: 'EVE ONLINE NEWS',
-    url: 'https://www.eveonline.com/rss/news',
+    url: 'https://www.eveonline.com/rss',
     color: 0x3498DB
-  },
-  {
-    name: 'DEVELOPER BLOG',
-    url: 'https://www.eveonline.com/rss/dev-blogs',
-    color: 0x9B59B6
-  },
-  {
-    name: 'PATCH NOTES',
-    url: 'https://www.eveonline.com/rss/patch-notes',
-    color: 0xE67E22
   }
 ];
 
@@ -114,8 +104,9 @@ async function postLinksGuide() {
       .addFields(
         {
           name: '📚 Learning & Guides',
-          value: '[EVE University](https://wiki.eveuniversity.org/)\n' +
-                 '[EVE Online Official](https://www.eveonline.com/)'
+          value:
+            '[EVE University](https://wiki.eveuniversity.org/)\n' +
+            '[EVE Online Official](https://www.eveonline.com/)'
         },
         {
           name: '⚔️ PvP & Killboards',
@@ -131,13 +122,13 @@ async function postLinksGuide() {
         },
         {
           name: '🚀 Fitting & Ship Planning',
-          value: '[EVE Workbench](https://www.eveworkbench.com/)\n' +
-                 '[Pyfa](https://github.com/pyfa-org/Pyfa)'
+          value:
+            '[EVE Workbench](https://www.eveworkbench.com/)\n' +
+            '[Pyfa](https://github.com/pyfa-org/Pyfa)'
         },
         {
           name: '📡 Official News & Updates',
-          value: '[EVE News](https://www.eveonline.com/news)\n' +
-                 '[Developer Blogs](https://www.eveonline.com/news/dev-blogs)'
+          value: '[EVE Online News](https://www.eveonline.com/news)'
         }
       )
       .setFooter({
@@ -162,7 +153,7 @@ async function postLinksGuide() {
   }
 }
 
-// RSS NEWS MONITOR
+// EVE ONLINE NEWS MONITOR
 async function checkRSS() {
   if (checkingRSS) return;
 
@@ -205,7 +196,7 @@ async function checkRSS() {
               name: feed.name
             })
             .setTitle(
-              (item.title || 'EVE Online Update').slice(0, 256)
+              (item.title || 'EVE Online News').slice(0, 256)
             )
             .setURL(item.link)
             .setDescription(
@@ -216,7 +207,7 @@ async function checkRSS() {
               ).slice(0, 3500)
             )
             .setFooter({
-              text: 'EveBuyback Assistant • Official CCP Feed'
+              text: 'EveBuyback Assistant • Official EVE Online News'
             });
 
           const date = item.isoDate
@@ -234,7 +225,7 @@ async function checkRSS() {
           seenItems.add(identifier);
           saveState();
 
-          console.log(`RSS posted: ${item.title}`);
+          console.log(`News posted: ${item.title}`);
         }
 
       } catch (error) {
@@ -316,12 +307,11 @@ client.once(Events.ClientReady, async () => {
 
   setInterval(checkRSS, POLL_INTERVAL);
 
-  console.log('EVE Online RSS monitoring is active.');
+  console.log('EVE Online News monitoring is active.');
 });
 
 // NEW MEMBER: AUTOMATIC ROLE + WELCOME MESSAGE
 client.on(Events.GuildMemberAdd, async member => {
-
   try {
     await member.guild.roles.fetch();
 
@@ -332,9 +322,7 @@ client.on(Events.GuildMemberAdd, async member => {
     if (memberRole) {
       await member.roles.add(memberRole);
 
-      console.log(
-        `Member role assigned: ${member.user.tag}`
-      );
+      console.log(`Member role assigned: ${member.user.tag}`);
 
     } else {
       console.log('Member role not found!');
@@ -379,9 +367,7 @@ client.on(Events.GuildMemberAdd, async member => {
       embeds: [welcomeEmbed]
     });
 
-    console.log(
-      `Welcome message sent: ${member.user.tag}`
-    );
+    console.log(`Welcome message sent: ${member.user.tag}`);
 
   } catch (error) {
     console.error('Welcome message failed:', error);
