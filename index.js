@@ -1,6 +1,9 @@
 
 require('dotenv').config();
 
+const fs = require('fs');
+const Parser = require('rss-parser');
+
 const {
   Client,
   GatewayIntentBits,
@@ -17,6 +20,116 @@ const client = new Client({
     GatewayIntentBits.GuildMembers
   ]
 });
+
+const parser = new Parser();
+
+const NEWS_CHANNEL_ID = '1581656495488245971';
+const POLL_INTERVAL = 5 * 60 * 1000;
+const STATE_FILE = './rss-state.json';
+
+const feeds = [
+  {
+    name: 'EVE ONLINE NEWS',
+    url: 'https://www.eveonline.com/rss/news',
+    color: 0x3498DB
+  },
+  {
+    name: 'DEVELOPER BLOG',
+    url: 'https://www.eveonline.com/rss/dev-blogs',
+    color: 0x9B59B6
+  },
+  {
+    name: 'PATCH NOTES',
+    url: 'https://www.eveonline.com/rss/patch-notes',
+    color: 0xE67E22
+  }
+];
+
+let seenItems = new Set();
+let rssInitialized = false;
+
+function loadState() {
+  try {
+    if (fs.existsSync(STATE_FILE)) {
+      const data = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+      seenItems = new Set(data.seen || []);
+    }
+  } catch (error) {
+    console.error('RSS state could not be loaded:', error);
+  }
+}
+
+function saveState() {
+  try {
+    fs.writeFileSync(
+      STATE_FILE,
+      JSON.stringify({ seen: [...seenItems].slice(-500)),
+      'utf8'
+    );
+  } catch (error) {
+    console.error('RSS state could not be saved:', error);
+  }
+}
+
+async function checkRSS() {
+  const channel = await client.channels.fetch(NEWS_CHANNEL_ID);
+
+  if (!channel || !channel.isTextBased()) {
+    console.error('EVE Updates channel not found!');
+    return;
+  }
+
+  for (const feed of feeds) {
+    try {
+      const result = await parser.parseURL(feed.url);
+      const items = (result.items || []).filter(item => item.link);
+
+      if (!rssInitialized) {
+        items.forEach(item => seenItems.add(item.guid || item.link));
+        console.log(`RSS initialized: ${feed.name}`);
+        continue;
+      }
+
+      const newItems = items
+        .filter(item => !seenItems.has(item.guid || item.link))
+        .reverse();
+
+      for (const item of newItems) {
+        const identifier = item.guid || item.link;
+
+        const embed = new EmbedBuilder()
+          .setColor(feed.color)
+          .setAuthor({ name: feed.name })
+          .setTitle(item.title || 'EVE Online Update')
+          .setURL(item.link)
+          .setDescription(
+            (item.contentSnippet || item.summary || 'Read the full article below.')
+              .slice(0, 3500)
+          )
+          .setFooter({ text: 'EveBuyback Assistant • Official CCP Feed' })
+          .setTimestamp(
+            item.isoDate ? new Date(item.isoDate) : new Date()
+          );
+
+        await channel.send({ embeds: [embed] });
+
+        seenItems.add(identifier);
+        saveState();
+
+        console.log(`RSS posted: ${item.title}`);
+      }
+
+    } catch (error) {
+      console.error(`RSS error (${feed.name}):`, error.message);
+    }
+  }
+
+  if (!rssInitialized) {
+    rssInitialized = true;
+    saveState();
+    console.log('RSS monitoring started. Old articles skipped.');
+  }
+}
 
 const commands = [
   new SlashCommandBuilder()
@@ -46,17 +159,28 @@ client.once(Events.ClientReady, async () => {
   const rest = new REST({ version: '10' })
     .setToken(process.env.DISCORD_TOKEN);
 
-  await rest.put(
-    Routes.applicationCommands(client.user.id),
-    { body: commands }
-  );
+  try {
+    await rest.put(
+      Routes.applicationCommands(client.user.id),
+      { body: commands }
+    );
 
-  console.log('Slash commands registered!');
+    console.log('Slash commands registered!');
+  } catch (error) {
+    console.error('Slash command registration failed:', error);
+  }
+
+  loadState();
+
+  await checkRSS();
+
+  setInterval(checkRSS, POLL_INTERVAL);
+
+  console.log('EVE Online RSS monitoring is active.');
 });
 
 // NEW MEMBER: AUTOMATIC ROLE + WELCOME MESSAGE
 client.on(Events.GuildMemberAdd, async member => {
-  // Assign Member role
   const memberRole = member.guild.roles.cache.find(
     role => role.name === 'Member'
   );
@@ -72,7 +196,6 @@ client.on(Events.GuildMemberAdd, async member => {
     console.log('Member role not found!');
   }
 
-  // Find general channel
   const channel = member.guild.channels.cache.find(
     ch => ch.name === 'general' && ch.isTextBased()
   );
@@ -82,7 +205,6 @@ client.on(Events.GuildMemberAdd, async member => {
     return;
   }
 
-  // Welcome embed
   const welcomeEmbed = new EmbedBuilder()
     .setColor(0x3498DB)
     .setTitle('🚀 WELCOME TO EVEBUYBACK')
