@@ -24,10 +24,16 @@ const client = new Client({
 
 const parser = new Parser();
 
+// CHANNEL SETTINGS
 const NEWS_CHANNEL_ID = '1581656495488245971';
-const POLL_INTERVAL = 5 * 60 * 1000;
-const STATE_FILE = path.join(__dirname, 'rss-state.json');
+const LINKS_CHANNEL_ID = '1581657382616830023';
 
+const POLL_INTERVAL = 5 * 60 * 1000;
+
+const STATE_FILE = path.join(__dirname, 'rss-state.json');
+const LINKS_STATE_FILE = path.join(__dirname, 'links-posted.json');
+
+// OFFICIAL EVE ONLINE RSS FEEDS
 const feeds = [
   {
     name: 'EVE ONLINE NEWS',
@@ -50,12 +56,17 @@ let seenItems = new Set();
 let rssInitialized = false;
 let checkingRSS = false;
 
+// LOAD RSS HISTORY
 function loadState() {
   try {
     if (fs.existsSync(STATE_FILE)) {
-      const data = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+      const data = JSON.parse(
+        fs.readFileSync(STATE_FILE, 'utf8')
+      );
+
       seenItems = new Set(data.seen || []);
       rssInitialized = true;
+
       console.log(`RSS state loaded: ${seenItems.size} articles.`);
     }
   } catch (error) {
@@ -63,11 +74,14 @@ function loadState() {
   }
 }
 
+// SAVE RSS HISTORY
 function saveState() {
   try {
     fs.writeFileSync(
       STATE_FILE,
-      JSON.stringify({ seen: [...seenItems].slice(-500) }, null, 2),
+      JSON.stringify({
+        seen: [...seenItems].slice(-500)
+      }, null, 2),
       'utf8'
     );
   } catch (error) {
@@ -75,8 +89,83 @@ function saveState() {
   }
 }
 
+// AUTOMATIC EVE LINKS GUIDE
+async function postLinksGuide() {
+  try {
+    if (fs.existsSync(LINKS_STATE_FILE)) {
+      console.log('EVE Links guide already posted.');
+      return;
+    }
+
+    const channel = await client.channels.fetch(LINKS_CHANNEL_ID);
+
+    if (!channel || !channel.isTextBased()) {
+      console.error('EVE Links channel not found!');
+      return;
+    }
+
+    const embed = new EmbedBuilder()
+      .setColor(0x3498DB)
+      .setTitle('🔗 ESSENTIAL EVE ONLINE RESOURCES')
+      .setDescription(
+        'Useful websites and tools to help you navigate New Eden.\n\n' +
+        'Bookmark these resources and make your journey easier!'
+      )
+      .addFields(
+        {
+          name: '📚 Learning & Guides',
+          value: '[EVE University](https://wiki.eveuniversity.org/)\n' +
+                 '[EVE Online Official](https://www.eveonline.com/)'
+        },
+        {
+          name: '⚔️ PvP & Killboards',
+          value: '[zKillboard](https://zkillboard.com/)'
+        },
+        {
+          name: '🗺️ Maps & Navigation',
+          value: '[DOTLAN EVE Maps](https://evemaps.dotlan.net/)'
+        },
+        {
+          name: '💰 Market & Trading',
+          value: '[Janice](https://janice.e-351.com/)'
+        },
+        {
+          name: '🚀 Fitting & Ship Planning',
+          value: '[EVE Workbench](https://www.eveworkbench.com/)\n' +
+                 '[Pyfa](https://github.com/pyfa-org/Pyfa)'
+        },
+        {
+          name: '📡 Official News & Updates',
+          value: '[EVE News](https://www.eveonline.com/news)\n' +
+                 '[Developer Blogs](https://www.eveonline.com/news/dev-blogs)'
+        }
+      )
+      .setFooter({
+        text: 'EveBuyback • Useful Tools for New Eden'
+      })
+      .setTimestamp();
+
+    await channel.send({ embeds: [embed] });
+
+    fs.writeFileSync(
+      LINKS_STATE_FILE,
+      JSON.stringify({
+        posted: true,
+        date: new Date().toISOString()
+      }, null, 2)
+    );
+
+    console.log('EVE Links guide posted successfully!');
+
+  } catch (error) {
+    console.error('EVE Links guide error:', error);
+  }
+}
+
+// RSS NEWS MONITOR
 async function checkRSS() {
   if (checkingRSS) return;
+
   checkingRSS = true;
 
   try {
@@ -90,10 +179,15 @@ async function checkRSS() {
     for (const feed of feeds) {
       try {
         const result = await parser.parseURL(feed.url);
-        const items = (result.items || []).filter(item => item.link);
+
+        const items = (result.items || [])
+          .filter(item => item.link);
 
         if (!rssInitialized) {
-          items.forEach(item => seenItems.add(item.guid || item.link));
+          items.forEach(item => {
+            seenItems.add(item.guid || item.link);
+          });
+
           console.log(`RSS initialized: ${feed.name}`);
           continue;
         }
@@ -107,39 +201,55 @@ async function checkRSS() {
 
           const embed = new EmbedBuilder()
             .setColor(feed.color)
-            .setAuthor({ name: feed.name })
-            .setTitle((item.title || 'EVE Online Update').slice(0, 256))
+            .setAuthor({
+              name: feed.name
+            })
+            .setTitle(
+              (item.title || 'EVE Online Update').slice(0, 256)
+            )
             .setURL(item.link)
             .setDescription(
-              (item.contentSnippet || item.summary ||
-                'Read the full article below.').slice(0, 3500)
+              (
+                item.contentSnippet ||
+                item.summary ||
+                'Read the full article below.'
+              ).slice(0, 3500)
             )
             .setFooter({
               text: 'EveBuyback Assistant • Official CCP Feed'
             });
 
-          const date = item.isoDate ? new Date(item.isoDate) : null;
+          const date = item.isoDate
+            ? new Date(item.isoDate)
+            : null;
 
           if (date && !isNaN(date.getTime())) {
             embed.setTimestamp(date);
           }
 
-          await channel.send({ embeds: [embed] });
+          await channel.send({
+            embeds: [embed]
+          });
 
           seenItems.add(identifier);
           saveState();
 
           console.log(`RSS posted: ${item.title}`);
         }
+
       } catch (error) {
-        console.error(`RSS error (${feed.name}):`, error.message);
+        console.error(
+          `RSS error (${feed.name}):`,
+          error.message
+        );
       }
     }
 
     if (!rssInitialized) {
       rssInitialized = true;
       saveState();
-      console.log('RSS monitoring initialized. Old articles skipped.');
+
+      console.log('RSS initialized. Old articles skipped.');
     }
 
     seenItems = new Set([...seenItems].slice(-500));
@@ -147,11 +257,13 @@ async function checkRSS() {
 
   } catch (error) {
     console.error('RSS monitoring error:', error);
+
   } finally {
     checkingRSS = false;
   }
 }
 
+// SLASH COMMANDS
 const commands = [
   new SlashCommandBuilder()
     .setName('help')
@@ -174,24 +286,31 @@ const commands = [
     .setDescription('About EveBuyback')
 ].map(command => command.toJSON());
 
+// BOT STARTUP
 client.once(Events.ClientReady, async () => {
   console.log(`Online: ${client.user.tag}`);
 
-  const rest = new REST({ version: '10' })
-    .setToken(process.env.DISCORD_TOKEN);
+  const rest = new REST({
+    version: '10'
+  }).setToken(process.env.DISCORD_TOKEN);
 
   try {
     await rest.put(
       Routes.applicationCommands(client.user.id),
-      { body: commands }
+      {
+        body: commands
+      }
     );
 
     console.log('Slash commands registered!');
+
   } catch (error) {
     console.error('Slash command registration failed:', error);
   }
 
   loadState();
+
+  await postLinksGuide();
 
   await checkRSS();
 
@@ -202,6 +321,7 @@ client.once(Events.ClientReady, async () => {
 
 // NEW MEMBER: AUTOMATIC ROLE + WELCOME MESSAGE
 client.on(Events.GuildMemberAdd, async member => {
+
   try {
     await member.guild.roles.fetch();
 
@@ -211,10 +331,15 @@ client.on(Events.GuildMemberAdd, async member => {
 
     if (memberRole) {
       await member.roles.add(memberRole);
-      console.log(`Member role assigned: ${member.user.tag}`);
+
+      console.log(
+        `Member role assigned: ${member.user.tag}`
+      );
+
     } else {
       console.log('Member role not found!');
     }
+
   } catch (error) {
     console.error('Member role assignment failed:', error);
   }
@@ -250,23 +375,38 @@ client.on(Events.GuildMemberAdd, async member => {
     .setTimestamp();
 
   try {
-    await channel.send({ embeds: [welcomeEmbed] });
-    console.log(`Welcome message sent: ${member.user.tag}`);
+    await channel.send({
+      embeds: [welcomeEmbed]
+    });
+
+    console.log(
+      `Welcome message sent: ${member.user.tag}`
+    );
+
   } catch (error) {
     console.error('Welcome message failed:', error);
   }
 });
 
-// SLASH COMMANDS
+// SLASH COMMAND RESPONSES
 client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
   const replies = {
-    help: '**EveBuyback Assistant**\n/help /rates /support /discount /info',
-    rates: '📊 Current buyback rates: https://evebuyback.net/rates.html',
-    support: '🛟 Need help? Visit our #support channel.',
-    discount: '🎟️ Use code **EVEBUYBACK** on MarkeeDragon for an extra 3% discount!',
-    info: '🚀 EveBuyback — Sell Smart. Fly Rich.\nhttps://evebuyback.net'
+    help:
+      '**EveBuyback Assistant**\n/help /rates /support /discount /info',
+
+    rates:
+      '📊 Current buyback rates: https://evebuyback.net/rates.html',
+
+    support:
+      '🛟 Need help? Visit our #support channel.',
+
+    discount:
+      '🎟️ Use code **EVEBUYBACK** on MarkeeDragon for an extra 3% discount!',
+
+    info:
+      '🚀 EveBuyback — Sell Smart. Fly Rich.\nhttps://evebuyback.net'
   };
 
   await interaction.reply({
@@ -275,4 +415,5 @@ client.on(Events.InteractionCreate, async interaction => {
   });
 });
 
+// LOGIN
 client.login(process.env.DISCORD_TOKEN);
