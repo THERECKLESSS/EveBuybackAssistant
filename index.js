@@ -22,7 +22,15 @@ const client = new Client({
   ]
 });
 
-const parser = new Parser();
+const parser = new Parser({
+  customFields: {
+    item: [
+      ['content:encoded', 'contentEncoded'],
+      ['media:content', 'mediaContent'],
+      ['media:thumbnail', 'mediaThumbnail']
+    ]
+  }
+});
 
 // CHANNEL SETTINGS
 const NEWS_CHANNEL_ID = '1581656495488245971';
@@ -77,6 +85,41 @@ function saveState() {
   } catch (error) {
     console.error('RSS state could not be saved:', error);
   }
+}
+
+// EXTRACT IMAGE FROM RSS ITEM
+function extractImage(item) {
+  const content =
+    item.contentEncoded ||
+    item.content ||
+    item.summary ||
+    '';
+
+  const imageMatch = content.match(
+    /<img[^>]+src=["']([^"']+)["']/i
+  );
+
+  if (imageMatch) {
+    return imageMatch[1];
+  }
+
+  if (item.enclosure?.url) {
+    return item.enclosure.url;
+  }
+
+  const media = item.mediaContent || item.mediaThumbnail;
+
+  if (media) {
+    if (typeof media === 'string') {
+      return media;
+    }
+
+    if (media.$?.url) {
+      return media.$.url;
+    }
+  }
+
+  return null;
 }
 
 // AUTOMATIC EVE LINKS GUIDE
@@ -190,6 +233,32 @@ async function checkRSS() {
         for (const item of newItems) {
           const identifier = item.guid || item.link;
 
+          const imageUrl = extractImage(item);
+
+          const dateValue =
+            item.isoDate ||
+            item.pubDate ||
+            item.date;
+
+          const date = dateValue
+            ? new Date(dateValue)
+            : null;
+
+          const formattedDate =
+            date && !isNaN(date.getTime())
+              ? date.toLocaleDateString('en-GB', {
+                  day: '2-digit',
+                  month: 'long',
+                  year: 'numeric',
+                  timeZone: 'UTC'
+                })
+              : 'Publication date unavailable';
+
+          const description =
+            item.contentSnippet ||
+            item.summary ||
+            'Read the full article below.';
+
           const embed = new EmbedBuilder()
             .setColor(feed.color)
             .setAuthor({
@@ -199,23 +268,22 @@ async function checkRSS() {
               (item.title || 'EVE Online News').slice(0, 256)
             )
             .setURL(item.link)
-            .setDescription(
-              (
-                item.contentSnippet ||
-                item.summary ||
-                'Read the full article below.'
-              ).slice(0, 3500)
-            )
+            .setDescription(description.slice(0, 3500))
+            .addFields({
+              name: '📅 Published',
+              value: formattedDate,
+              inline: true
+            })
             .setFooter({
               text: 'EveBuyback Assistant • Official EVE Online News'
             });
 
-          const date = item.isoDate
-            ? new Date(item.isoDate)
-            : null;
-
           if (date && !isNaN(date.getTime())) {
             embed.setTimestamp(date);
+          }
+
+          if (imageUrl && /^https?:\/\//i.test(imageUrl)) {
+            embed.setImage(imageUrl);
           }
 
           await channel.send({
