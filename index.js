@@ -2,6 +2,7 @@
 require('dotenv').config();
 
 const fs = require('fs');
+const path = require('path');
 const Parser = require('rss-parser');
 
 const {
@@ -25,7 +26,7 @@ const parser = new Parser();
 
 const NEWS_CHANNEL_ID = '1581656495488245971';
 const POLL_INTERVAL = 5 * 60 * 1000;
-const STATE_FILE = './rss-state.json';
+const STATE_FILE = path.join(__dirname, 'rss-state.json');
 
 const feeds = [
   {
@@ -47,12 +48,15 @@ const feeds = [
 
 let seenItems = new Set();
 let rssInitialized = false;
+let checkingRSS = false;
 
 function loadState() {
   try {
     if (fs.existsSync(STATE_FILE)) {
       const data = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
       seenItems = new Set(data.seen || []);
+      rssInitialized = true;
+      console.log(`RSS state loaded: ${seenItems.size} articles.`);
     }
   } catch (error) {
     console.error('RSS state could not be loaded:', error);
@@ -63,7 +67,7 @@ function saveState() {
   try {
     fs.writeFileSync(
       STATE_FILE,
-      JSON.stringify({ seen: [...seenItems].slice(-500)),
+      JSON.stringify({ seen: [...seenItems].slice(-500) }, null, 2),
       'utf8'
     );
   } catch (error) {
@@ -72,62 +76,79 @@ function saveState() {
 }
 
 async function checkRSS() {
-  const channel = await client.channels.fetch(NEWS_CHANNEL_ID);
+  if (checkingRSS) return;
+  checkingRSS = true;
 
-  if (!channel || !channel.isTextBased()) {
-    console.error('EVE Updates channel not found!');
-    return;
-  }
+  try {
+    const channel = await client.channels.fetch(NEWS_CHANNEL_ID);
 
-  for (const feed of feeds) {
-    try {
-      const result = await parser.parseURL(feed.url);
-      const items = (result.items || []).filter(item => item.link);
-
-      if (!rssInitialized) {
-        items.forEach(item => seenItems.add(item.guid || item.link));
-        console.log(`RSS initialized: ${feed.name}`);
-        continue;
-      }
-
-      const newItems = items
-        .filter(item => !seenItems.has(item.guid || item.link))
-        .reverse();
-
-      for (const item of newItems) {
-        const identifier = item.guid || item.link;
-
-        const embed = new EmbedBuilder()
-          .setColor(feed.color)
-          .setAuthor({ name: feed.name })
-          .setTitle(item.title || 'EVE Online Update')
-          .setURL(item.link)
-          .setDescription(
-            (item.contentSnippet || item.summary || 'Read the full article below.')
-              .slice(0, 3500)
-          )
-          .setFooter({ text: 'EveBuyback Assistant • Official CCP Feed' })
-          .setTimestamp(
-            item.isoDate ? new Date(item.isoDate) : new Date()
-          );
-
-        await channel.send({ embeds: [embed] });
-
-        seenItems.add(identifier);
-        saveState();
-
-        console.log(`RSS posted: ${item.title}`);
-      }
-
-    } catch (error) {
-      console.error(`RSS error (${feed.name}):`, error.message);
+    if (!channel || !channel.isTextBased()) {
+      console.error('EVE Updates channel not found!');
+      return;
     }
-  }
 
-  if (!rssInitialized) {
-    rssInitialized = true;
+    for (const feed of feeds) {
+      try {
+        const result = await parser.parseURL(feed.url);
+        const items = (result.items || []).filter(item => item.link);
+
+        if (!rssInitialized) {
+          items.forEach(item => seenItems.add(item.guid || item.link));
+          console.log(`RSS initialized: ${feed.name}`);
+          continue;
+        }
+
+        const newItems = items
+          .filter(item => !seenItems.has(item.guid || item.link))
+          .reverse();
+
+        for (const item of newItems) {
+          const identifier = item.guid || item.link;
+
+          const embed = new EmbedBuilder()
+            .setColor(feed.color)
+            .setAuthor({ name: feed.name })
+            .setTitle((item.title || 'EVE Online Update').slice(0, 256))
+            .setURL(item.link)
+            .setDescription(
+              (item.contentSnippet || item.summary ||
+                'Read the full article below.').slice(0, 3500)
+            )
+            .setFooter({
+              text: 'EveBuyback Assistant • Official CCP Feed'
+            });
+
+          const date = item.isoDate ? new Date(item.isoDate) : null;
+
+          if (date && !isNaN(date.getTime())) {
+            embed.setTimestamp(date);
+          }
+
+          await channel.send({ embeds: [embed] });
+
+          seenItems.add(identifier);
+          saveState();
+
+          console.log(`RSS posted: ${item.title}`);
+        }
+      } catch (error) {
+        console.error(`RSS error (${feed.name}):`, error.message);
+      }
+    }
+
+    if (!rssInitialized) {
+      rssInitialized = true;
+      saveState();
+      console.log('RSS monitoring initialized. Old articles skipped.');
+    }
+
+    seenItems = new Set([...seenItems].slice(-500));
     saveState();
-    console.log('RSS monitoring started. Old articles skipped.');
+
+  } catch (error) {
+    console.error('RSS monitoring error:', error);
+  } finally {
+    checkingRSS = false;
   }
 }
 
@@ -181,19 +202,21 @@ client.once(Events.ClientReady, async () => {
 
 // NEW MEMBER: AUTOMATIC ROLE + WELCOME MESSAGE
 client.on(Events.GuildMemberAdd, async member => {
-  const memberRole = member.guild.roles.cache.find(
-    role => role.name === 'Member'
-  );
+  try {
+    await member.guild.roles.fetch();
 
-  if (memberRole) {
-    try {
+    const memberRole = member.guild.roles.cache.find(
+      role => role.name === 'Member'
+    );
+
+    if (memberRole) {
       await member.roles.add(memberRole);
       console.log(`Member role assigned: ${member.user.tag}`);
-    } catch (error) {
-      console.error('Member role assignment failed:', error);
+    } else {
+      console.log('Member role not found!');
     }
-  } else {
-    console.log('Member role not found!');
+  } catch (error) {
+    console.error('Member role assignment failed:', error);
   }
 
   const channel = member.guild.channels.cache.find(
