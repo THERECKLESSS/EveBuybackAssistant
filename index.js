@@ -54,6 +54,8 @@ let seenItems = new Set();
 let rssInitialized = false;
 let checkingRSS = false;
 
+const imageCache = new Map();
+
 // LOAD RSS HISTORY
 function loadState() {
   try {
@@ -87,10 +89,51 @@ function saveState() {
   }
 }
 
+// DECODE BASIC HTML ENTITIES
+function decodeHTML(value) {
+  return value
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_, code) =>
+      String.fromCodePoint(Number(code))
+    )
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) =>
+      String.fromCodePoint(parseInt(code, 16))
+    );
+}
+
+// VALIDATE IMAGE URL
+function normalizeImageUrl(url, baseUrl) {
+  if (!url || typeof url !== 'string') return null;
+
+  try {
+    const normalized = new URL(
+      decodeHTML(url.trim()),
+      baseUrl
+    );
+
+    if (
+      normalized.protocol !== 'https:' &&
+      normalized.protocol !== 'http:'
+    ) {
+      return null;
+    }
+
+    return normalized.href;
+
+  } catch {
+    return null;
+  }
+}
+
 // EXTRACT IMAGE FROM RSS ITEM
-function extractImage(item) {
+function extractRSSImage(item) {
   const content =
     item.contentEncoded ||
+    item['content:encoded'] ||
     item.content ||
     item.summary ||
     '';
@@ -100,26 +143,141 @@ function extractImage(item) {
   );
 
   if (imageMatch) {
-    return imageMatch[1];
+    const image = normalizeImageUrl(
+      imageMatch[1],
+      item.link
+    );
+
+    if (image) return image;
   }
 
   if (item.enclosure?.url) {
-    return item.enclosure.url;
+    const image = normalizeImageUrl(
+      item.enclosure.url,
+      item.link
+    );
+
+    if (image) return image;
   }
 
-  const media = item.mediaContent || item.mediaThumbnail;
+  const mediaItems = [
+    item.mediaContent,
+    item.mediaThumbnail
+  ];
 
-  if (media) {
-    if (typeof media === 'string') {
-      return media;
-    }
+  for (const media of mediaItems) {
+    if (!media) continue;
 
-    if (media.$?.url) {
-      return media.$.url;
+    const mediaUrl =
+      typeof media === 'string'
+        ? media
+        : media.$?.url || media.url;
+
+    const image = normalizeImageUrl(
+      mediaUrl,
+      item.link
+    );
+
+    if (image) return image;
+  }
+
+  return null;
+}
+
+// EXTRACT META IMAGE FROM ARTICLE HTML
+function extractMetaImage(html, articleUrl) {
+  const metaTags = html.match(/<meta\b[^>]*>/gi) || [];
+
+  for (const tag of metaTags) {
+    const propertyMatch = tag.match(
+      /\b(?:property|name)\s*=\s*["']([^"']+)["']/i
+    );
+
+    const contentMatch = tag.match(
+      /\bcontent\s*=\s*["']([^"']+)["']/i
+    );
+
+    if (!propertyMatch || !contentMatch) continue;
+
+    const property = propertyMatch[1].toLowerCase();
+
+    if (
+      property === 'og:image' ||
+      property === 'og:image:url' ||
+      property === 'twitter:image' ||
+      property === 'twitter:image:src'
+    ) {
+      const image = normalizeImageUrl(
+        contentMatch[1],
+        articleUrl
+      );
+
+      if (image) return image;
     }
   }
 
   return null;
+}
+
+// FETCH ARTICLE COVER IMAGE
+async function getArticleImage(item) {
+  // First try RSS image
+  const rssImage = extractRSSImage(item);
+
+  if (rssImage) {
+    console.log(`RSS image found: ${item.title}`);
+    return rssImage;
+  }
+
+  if (!item.link) return null;
+
+  // Use cached result if available
+  if (imageCache.has(item.link)) {
+    return imageCache.get(item.link);
+  }
+
+  try {
+    console.log(`Searching article cover: ${item.title}`);
+
+    const response = await fetch(item.link, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; EveBuybackBot/1.0)',
+        'Accept': 'text/html,application/xhtml+xml'
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(10000)
+    });
+
+    if (!response.ok) {
+      console.log(`Article page returned: ${response.status}`);
+      imageCache.set(item.link, null);
+      return null;
+    }
+
+    const html = await response.text();
+
+    const image = extractMetaImage(html, item.link);
+
+    if (image) {
+      console.log(`Article cover found: ${item.title}`);
+    } else {
+      console.log(`No cover image found: ${item.title}`);
+    }
+
+    imageCache.set(item.link, image);
+
+    return image;
+
+  } catch (error) {
+    console.error(
+      `Article image search failed (${item.title}):`,
+      error.message
+    );
+
+    imageCache.set(item.link, null);
+
+    return null;
+  }
 }
 
 // AUTOMATIC EVE LINKS GUIDE
@@ -233,8 +391,10 @@ async function checkRSS() {
         for (const item of newItems) {
           const identifier = item.guid || item.link;
 
-          const imageUrl = extractImage(item);
+          // FIND ARTICLE IMAGE
+          const imageUrl = await getArticleImage(item);
 
+          // PUBLICATION DATE
           const dateValue =
             item.isoDate ||
             item.pubDate ||
@@ -254,11 +414,13 @@ async function checkRSS() {
                 })
               : 'Publication date unavailable';
 
+          // ARTICLE DESCRIPTION
           const description =
             item.contentSnippet ||
             item.summary ||
             'Read the full article below.';
 
+          // CREATE EMBED
           const embed = new EmbedBuilder()
             .setColor(feed.color)
             .setAuthor({
@@ -282,10 +444,12 @@ async function checkRSS() {
             embed.setTimestamp(date);
           }
 
-          if (imageUrl && /^https?:\/\//i.test(imageUrl)) {
+          // ADD ARTICLE COVER IMAGE
+          if (imageUrl) {
             embed.setImage(imageUrl);
           }
 
+          // SEND NEWS
           await channel.send({
             embeds: [embed]
           });
